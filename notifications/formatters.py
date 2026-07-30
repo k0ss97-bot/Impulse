@@ -40,7 +40,7 @@ def _prepare(action: EventAction, context: SignalContext) -> str:
         f"• последнее сжатие: {context.squeeze_hours_ago:.0f} часов назад\n"
         f"• BB Width Percentile: {context.squeeze_percentile:.0%}\n• состояние: активно\n\n"
         f"Признаки: {feature.features_count} из 5\n\n{_features(action)}\n\n"
-        f"Локальный максимум 20H: {_value(feature.local_high_20)}\n"
+        f"Base High: {_value(feature.base_high)}\n"
         f"Расстояние до него: {_pct(feature.distance_to_high_pct)}\n\n"
         f"Контекст:\n{_context(action, context)}\n\n"
         "PREPARE — это наблюдение, а не подтверждённый пробой."

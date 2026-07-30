@@ -50,7 +50,17 @@ class StateMachine:
                 return []
 
         prepare_now = snapshot.features_count >= self.settings.states.prepare_min_features
-        early_now = prepare_now and snapshot.breakout and snapshot.features_count >= self.settings.states.early_min_features
+        expansion_now = (
+            snapshot.minimum_episode_bb_width is not None
+            and snapshot.current_bb_width is not None
+            and snapshot.previous_closed_4h_bb_width is not None
+            and snapshot.current_bb_width >= snapshot.minimum_episode_bb_width * self.settings.bollinger.expansion_ratio
+            and snapshot.current_bb_width > snapshot.previous_closed_4h_bb_width
+        )
+        early_now = (
+            prepare_now and snapshot.breakout and expansion_now
+            and snapshot.features_count >= self.settings.states.early_min_features
+        )
 
         if event.state == "SQUEEZE_ACTIVE":
             if early_now:
@@ -58,7 +68,7 @@ class StateMachine:
                 return self._transition_action(
                     event, "EARLY", snapshot, now_ms, "EARLY", delivery_builder,
                     {"prepare_time_ms": snapshot.candle_time_ms, "early_time_ms": snapshot.candle_time_ms,
-                     "breakout_level": snapshot.local_high_20, "prepare_skipped_same_bar": 1}, True,
+                     "breakout_level": snapshot.base_high, "prepare_skipped_same_bar": 1}, True,
                 )
             if prepare_now:
                 return self._transition_action(
@@ -74,7 +84,7 @@ class StateMachine:
             if early_now and within_prepare_window:
                 return self._transition_action(
                     event, "EARLY", snapshot, now_ms, "EARLY", delivery_builder,
-                    {"early_time_ms": snapshot.candle_time_ms, "breakout_level": snapshot.local_high_20}, False,
+                    {"early_time_ms": snapshot.candle_time_ms, "breakout_level": snapshot.base_high}, False,
                 )
         return []
 
@@ -124,7 +134,7 @@ class StateMachine:
         delivery_builder: Callable[[EventAction], tuple[str, str | None]] | None,
         event_updates: dict[str, object], prepare_skipped_same_bar: bool, closed: bool = False,
     ) -> list[EventAction]:
-        breakout_level = event.breakout_level if signal_type == "CONFIRMED" else snapshot.local_high_20
+        breakout_level = event.breakout_level if signal_type == "CONFIRMED" else snapshot.base_high
         extension = None
         label = None
         if breakout_level and signal_type != "PREPARE":

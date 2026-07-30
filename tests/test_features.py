@@ -22,7 +22,7 @@ class FeatureTests(unittest.TestCase):
         self.assertTrue(_feature_d([1.0, 1.2], [1.1, 1.15], [1.0, 1.0], 1))
         self.assertFalse(_feature_d([1.1, 1.0], [1.0, 1.1], [0.9, 0.9], 1))
 
-    def test_local_high_does_not_include_current_candle(self) -> None:
+    def test_base_high_does_not_include_current_candle(self) -> None:
         settings = load_settings()
         candles = [
             Candle(i * 3_600_000, 9.0, 10.0, 8.0, 9.0, 10.0, 90.0)
@@ -30,6 +30,6 @@ class FeatureTests(unittest.TestCase):
         ]
         candles.append(Candle(20 * 3_600_000, 9.0, 100.0, 8.0, 11.0, 10.0, 90.0))
         snapshot = calculate_features(candles, settings)[-1]
-        self.assertEqual(snapshot.local_high_20, 10.0)
+        self.assertEqual(snapshot.base_high, 10.0)
         self.assertTrue(snapshot.breakout)
         self.assertEqual(snapshot.distance_to_high_pct, 0.0)

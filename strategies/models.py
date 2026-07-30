@@ -18,7 +18,7 @@ class FeatureSnapshot:
     macd_signal: float | None
     macd_histogram: float | None
     rsi: float | None
-    local_high_20: float | None
+    base_high: float | None
     distance_to_high_pct: float | None
     feature_a: bool
     feature_b: bool
@@ -26,6 +26,9 @@ class FeatureSnapshot:
     feature_d: bool
     feature_e: bool
     volume_ratio: float | None
+    minimum_episode_bb_width: float | None = None
+    current_bb_width: float | None = None
+    previous_closed_4h_bb_width: float | None = None
 
     @property
     def features_count(self) -> int:
@@ -33,7 +36,7 @@ class FeatureSnapshot:
 
     @property
     def breakout(self) -> bool:
-        return self.local_high_20 is not None and self.close > self.local_high_20
+        return self.base_high is not None and self.close > self.base_high
 
 
 @dataclass(frozen=True)
@@ -41,6 +44,17 @@ class SqueezePoint:
     candle_time_ms: int
     bb_width: float
     percentile: float
+
+
+@dataclass(frozen=True)
+class SqueezeEpisode:
+    """One causal multi-bar squeeze episode, keyed by its first qualifying 4H candle."""
+    start_time_ms: int
+    start_percentile: float
+    minimum_bb_width: float
+    minimum_bb_width_time_ms: int
+    current_bb_width: float
+    previous_closed_bb_width: float | None
 
 
 @dataclass(frozen=True)

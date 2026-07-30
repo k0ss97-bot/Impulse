@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import logging
 import time
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -18,7 +19,7 @@ from notifications.outbox import drain_outbox
 from notifications.telegram import TelegramClient
 from storage.repository import Repository
 from strategies.features import calculate_features
-from strategies.impulse_simple_v1 import calculate_squeezes, squeeze_anchor_at
+from strategies.impulse_simple_v1 import calculate_squeezes, squeeze_episode_at
 from strategies.state_machine import StateMachine
 
 
@@ -109,11 +110,13 @@ class ImpulseRunner:
 
     def _scan_4h(self, symbol: str, candles: list[Candle], now_ms: int, diagnostics: dict[str, int]) -> None:
         squeezes = calculate_squeezes(candles, self.settings)
-        anchor = squeeze_anchor_at(squeezes, candles, candles[-1].start_ms + 4 * HOUR_MS, self.settings)
-        if anchor is not None:
+        episode = squeeze_episode_at(squeezes, candles, candles[-1].start_ms + 4 * HOUR_MS, self.settings)
+        if episode is not None:
             self.repository.get_or_create_event(
-                exchange="bybit", symbol=symbol, squeeze_anchor_time_ms=anchor.candle_time_ms,
-                squeeze_percentile=anchor.percentile, now_ms=now_ms, config_version=self.settings.strategy.config_version,
+                exchange="bybit", symbol=symbol, squeeze_anchor_time_ms=episode.start_time_ms,
+                squeeze_percentile=episode.start_percentile, minimum_bb_width=episode.minimum_bb_width,
+                minimum_bb_width_time_ms=episode.minimum_bb_width_time_ms, now_ms=now_ms,
+                config_version=self.settings.strategy.config_version,
             )
             diagnostics["squeeze_recent"] += 1
 
@@ -130,15 +133,18 @@ class ImpulseRunner:
         for candle, snapshot in zip(one_hour, features):
             if candle.start_ms <= cursor:
                 continue
-            anchor = squeeze_anchor_at(squeezes, four_hour, candle.start_ms + HOUR_MS, self.settings)
-            if anchor is None:
+            episode = squeeze_episode_at(squeezes, four_hour, candle.start_ms + HOUR_MS, self.settings)
+            if episode is None:
                 self.repository.set_cursor(symbol, "1h", candle.start_ms)
                 continue
             diagnostics["squeeze_recent"] += 1
             event = self.repository.get_or_create_event(
-                exchange="bybit", symbol=symbol, squeeze_anchor_time_ms=anchor.candle_time_ms,
-                squeeze_percentile=anchor.percentile, now_ms=now_ms, config_version=self.settings.strategy.config_version,
+                exchange="bybit", symbol=symbol, squeeze_anchor_time_ms=episode.start_time_ms,
+                squeeze_percentile=episode.start_percentile, minimum_bb_width=episode.minimum_bb_width,
+                minimum_bb_width_time_ms=episode.minimum_bb_width_time_ms, now_ms=now_ms,
+                config_version=self.settings.strategy.config_version,
             )
+            snapshot = _with_episode(snapshot, episode)
             _count_features(snapshot, diagnostics)
             if snapshot.features_count >= self.settings.states.prepare_min_features:
                 diagnostics["features_3_of_5"] += 1
@@ -147,13 +153,20 @@ class ImpulseRunner:
             if snapshot.features_count >= self.settings.states.early_min_features:
                 diagnostics["features_4_of_5"] += 1
             def build_delivery(action):
+                delivery_enabled = {
+                    "PREPARE": self.settings.notifications.send_prepare,
+                    "EARLY": self.settings.notifications.send_early,
+                    "CONFIRMED": self.settings.notifications.send_confirmed,
+                }[action.signal_type]
+                if not delivery_enabled:
+                    return None, None
                 try:
                     oi_changes = _oi_changes(self.client.get_open_interest_history(symbol, "1h", 30))
                 except Exception as error:
                     LOG.warning("symbol=%s OI context unavailable: %s", symbol, error)
                     oi_changes = {1: None, 4: None, 24: None}
                 context = _build_context(
-                    action.candle_time_ms, anchor.candle_time_ms, anchor.percentile, ticker, btc_returns, oi_changes,
+                    action.candle_time_ms, episode.start_time_ms, episode.start_percentile, ticker, btc_returns, oi_changes,
                 )
                 chart = None
                 if self.settings.notifications.attach_chart and action.signal_type in {"PREPARE", "EARLY"}:
@@ -212,6 +225,14 @@ def _count_features(snapshot, diagnostics: dict[str, int]) -> None:
     diagnostics["feature_e_passed"] += int(snapshot.feature_e)
 
 
+def _with_episode(snapshot, episode):
+    return replace(
+        snapshot, minimum_episode_bb_width=episode.minimum_bb_width,
+        current_bb_width=episode.current_bb_width,
+        previous_closed_4h_bb_width=episode.previous_closed_bb_width,
+    )
+
+
 def _btc_returns(candles: list[Candle]) -> dict[int, dict[int, float | None]]:
     result: dict[int, dict[int, float | None]] = {}
     by_time = {candle.start_ms: candle for candle in candles}
@@ -253,9 +274,11 @@ def main() -> None:
     parser.add_argument("command", choices=["scan", "replay", "test-telegram"], nargs="?", default="scan")
     parser.add_argument("--timeframe", choices=["1h", "4h"], default="1h")
     parser.add_argument("--database", default="data/impulse_simple.db")
+    parser.add_argument("--cache-database", help="Read-only OHLCV source for an offline replay; never calls the API")
     parser.add_argument("--config", default="config/impulse_simple_v1.yaml")
     parser.add_argument("--symbol", action="append", dest="symbols")
     parser.add_argument("--days", type=int, help="Replay length; defaults to the fixed configuration value")
+    parser.add_argument("--end-ms", type=int, help="Fixed replay end timestamp in UTC milliseconds")
     parser.add_argument("--report-dir", default="reports")
     parser.add_argument("--no-charts", action="store_true", help="Skip replay chart rendering but still create metrics")
     args = parser.parse_args()
@@ -273,12 +296,12 @@ def main() -> None:
         from backtest.replay import ReplayEngine
         from backtest.reports import build_replay_report
 
-        replay = ReplayEngine(settings, args.database)
-        result = replay.run(args.days, symbols=args.symbols)
+        replay = ReplayEngine(settings, args.database, cache_database=args.cache_database)
+        result = replay.run(args.days, symbols=args.symbols, end_ms=args.end_ms)
         with replay.runner.repository._connect() as conn:
             symbols = [row["symbol"] for row in conn.execute("SELECT DISTINCT symbol FROM impulse_events")]
         candle_lookup = {
-            symbol: replay.runner.candles.get(
+            symbol: replay.cache.get(
                 "bybit-last-price", symbol, "60", result.period_start_ms - 3 * 24 * HOUR_MS, result.period_end_ms
             )
             for symbol in symbols
@@ -290,7 +313,7 @@ def main() -> None:
             from backtest.visuals import generate_visual_samples
 
             four_hour_lookup = {
-                symbol: replay.runner.candles.get(
+                symbol: replay.cache.get(
                     "bybit-last-price", symbol, "240", result.period_start_ms - 35 * 24 * HOUR_MS,
                     result.period_end_ms
                 )

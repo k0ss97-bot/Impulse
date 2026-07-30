@@ -72,7 +72,7 @@ def _draw_1h(axis, candles: list[Candle], action: EventAction, settings: Setting
     for period, color in ((5, "#df5c5c"), (10, "#e9b949"), (30, "#8d65c5")):
         axis.plot(x, _numeric(sma(closes, period)), color=color, linewidth=.9, label=f"SMA{period}")
     if action.breakout_level:
-        axis.axhline(action.breakout_level, color="#2dbf73", linestyle="--", label="Local High 20 / breakout")
+        axis.axhline(action.breakout_level, color="#2dbf73", linestyle="--", label="Base High / breakout")
     signal_index = len(candles) - 1
     axis.scatter([signal_index], [action.price], color="#e91e63", s=32, zorder=4, label=action.signal_type)
     axis.set_title("1H: price, SMA and breakout level"); axis.legend(ncol=5, fontsize=7)

@@ -44,9 +44,6 @@ def generate_visual_samples(
     selections = {
         "prepare_random": _sample(rng, by_type["PREPARE"], 30),
         "early_random": _sample(rng, by_type["EARLY"], 30),
-        "confirmed_all": by_type["CONFIRMED"],
-        "prepare_no_breakout": _sample(rng, failed, 20),
-        "early_one_feature_short": _sample(rng, one_feature_short, 30),
         "early_highest_mfe": sorted(by_type["EARLY"], key=lambda row: _mfe(row, candle_lookup_1h), reverse=True)[:20],
         "early_highest_mae": sorted(by_type["EARLY"], key=lambda row: _mae(row, candle_lookup_1h))[:20],
     }
@@ -92,7 +89,7 @@ def _action(row, group: str) -> EventAction:
     feature = FeatureSnapshot(
         candle_time_ms=row["candle_time_ms"], close=row["close"], sma5=row["sma5"], sma10=row["sma10"],
         sma30=row["sma30"], macd=row["macd"], macd_signal=row["macd_signal"],
-        macd_histogram=row["macd_histogram"], rsi=row["rsi"], local_high_20=row["local_high_20"],
+        macd_histogram=row["macd_histogram"], rsi=row["rsi"], base_high=row["base_high"],
         distance_to_high_pct=row["distance_to_high_pct"], feature_a=bool(row["feature_a"]),
         feature_b=bool(row["feature_b"]), feature_c=bool(row["feature_c"]), feature_d=bool(row["feature_d"]),
         feature_e=bool(row["feature_e"]), volume_ratio=row["volume_ratio"],
@@ -101,7 +98,7 @@ def _action(row, group: str) -> EventAction:
     return EventAction(
         signal_type=signal_type, event_id=row["event_id"], candle_time_ms=row["candle_time_ms"],
         price=row["price"] if "price" in row.keys() else row["close"],
-        breakout_level=row["breakout_level"] if "breakout_level" in row.keys() else feature.local_high_20,
+        breakout_level=row["breakout_level"] if "breakout_level" in row.keys() else feature.base_high,
         extension_pct=row["extension_pct"] if "extension_pct" in row.keys() else None,
         extension_label=row["extension_label"] if "extension_label" in row.keys() else None,
         features=feature,

@@ -1,0 +1,12 @@
+extends: impulse_simple_v1.yaml
+
+strategy:
+  name: impulse-simple-v1.1-B
+  config_version: "1.1-B"
+
+bollinger:
+  squeeze_percentile_max: 0.20
+  expansion_ratio: 1.15
+
+base_high:
+  lookback_1h: 72

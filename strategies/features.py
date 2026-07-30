@@ -24,14 +24,14 @@ def calculate_features(candles: list[Candle], settings: Settings) -> list[Featur
     snapshots: list[FeatureSnapshot] = []
 
     for index, candle in enumerate(candles):
-        local_high = (
-            max(item.high for item in candles[index - settings.local_high.lookback_1h : index])
-            if index >= settings.local_high.lookback_1h
+        base_high = (
+            max(item.high for item in candles[index - settings.base_high.lookback_1h : index])
+            if index >= settings.base_high.lookback_1h
             else None
         )
         distance = None
-        if local_high:
-            distance = max(0.0, (local_high - candle.close) / local_high * 100)
+        if base_high:
+            distance = max(0.0, (base_high - candle.close) / base_high * 100)
 
         a = _feature_a(macd_line, histogram, index, settings.macd.comparison_bars,
                        settings.macd.min_histogram_improvements)
@@ -39,8 +39,8 @@ def calculate_features(candles: list[Candle], settings: Settings) -> list[Featur
                        settings.rsi.min_improvements)
         c = sma30[index] is not None and candle.close > sma30[index]
         d = _feature_d(sma5, sma10, sma30, index)
-        e = local_high is not None and candle.close >= local_high * (
-            1 - settings.local_high.prepare_distance_max_pct / 100
+        e = base_high is not None and candle.close >= base_high * (
+            1 - settings.base_high.prepare_distance_max_pct / 100
         )
         volume_ratio = _volume_ratio(volumes, index)
         snapshots.append(
@@ -49,7 +49,7 @@ def calculate_features(candles: list[Candle], settings: Settings) -> list[Featur
                 close=candle.close,
                 sma5=sma5[index], sma10=sma10[index], sma30=sma30[index],
                 macd=macd_line[index], macd_signal=signal_line[index],
-                macd_histogram=histogram[index], rsi=rsi[index], local_high_20=local_high,
+                macd_histogram=histogram[index], rsi=rsi[index], base_high=base_high,
                 distance_to_high_pct=distance, feature_a=a, feature_b=b, feature_c=c,
                 feature_d=d, feature_e=e, volume_ratio=volume_ratio,
             )

@@ -38,7 +38,10 @@ class BollingerSettings:
     percentile_lookback_4h: int
     percentile_min_history_4h: int
     squeeze_percentile_max: float
-    squeeze_recent_bars_4h: int
+    squeeze_window_4h: int
+    squeeze_bars_required: int
+    squeeze_reset_percentile_min: float
+    expansion_ratio: float
     squeeze_valid_hours: int
 
 
@@ -69,7 +72,7 @@ class RsiSettings:
 
 
 @dataclass(frozen=True)
-class LocalHighSettings:
+class BaseHighSettings:
     lookback_1h: int
     prepare_distance_max_pct: float
 
@@ -127,7 +130,7 @@ class Settings:
     moving_averages: MovingAverageSettings
     macd: MacdSettings
     rsi: RsiSettings
-    local_high: LocalHighSettings
+    base_high: BaseHighSettings
     states: StateSettings
     extension_labels: ExtensionSettings
     schedule: ScheduleSettings
@@ -148,6 +151,14 @@ def load_settings(path: str | Path | None = None) -> Settings:
     raw = yaml.safe_load(text) if yaml is not None else _parse_fixed_yaml(text)
     if not isinstance(raw, dict):
         raise ValueError("Configuration root must be a mapping")
+    parent = raw.pop("extends", None)
+    if parent is not None:
+        parent_path = path.with_name(str(parent))
+        parent_text = parent_path.read_text(encoding="utf-8")
+        base = yaml.safe_load(parent_text) if yaml is not None else _parse_fixed_yaml(parent_text)
+        if not isinstance(base, dict):
+            raise ValueError(f"Invalid base configuration: {parent_path}")
+        raw = _merge_mappings(base, raw)
 
     strategy = _section(raw, "strategy")
     market = _section(raw, "market")
@@ -155,7 +166,7 @@ def load_settings(path: str | Path | None = None) -> Settings:
     moving_averages = _section(raw, "moving_averages")
     macd = _section(raw, "macd")
     rsi = _section(raw, "rsi")
-    local_high = _section(raw, "local_high")
+    base_high = _section(raw, "base_high")
     states = _section(raw, "states")
     extension_labels = _section(raw, "extension_labels")
     schedule = _section(raw, "schedule")
@@ -171,7 +182,7 @@ def load_settings(path: str | Path | None = None) -> Settings:
         moving_averages=MovingAverageSettings(**moving_averages),
         macd=MacdSettings(**macd),
         rsi=RsiSettings(**rsi),
-        local_high=LocalHighSettings(**local_high),
+        base_high=BaseHighSettings(**base_high),
         states=StateSettings(**states),
         extension_labels=ExtensionSettings(**extension_labels),
         schedule=ScheduleSettings(**schedule),
@@ -184,6 +195,16 @@ def load_settings(path: str | Path | None = None) -> Settings:
         raise ValueError("impulse-simple-v1 requires Wilder RSI")
     if not result.strategy.signal_only or result.strategy.auto_trading_enabled:
         raise ValueError("This project is signal-only; automatic trading is forbidden")
+    return result
+
+
+def _merge_mappings(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    result = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(result.get(key), dict):
+            result[key] = _merge_mappings(result[key], value)
+        else:
+            result[key] = value
     return result
 
 

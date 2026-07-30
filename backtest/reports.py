@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import csv
 import json
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 from statistics import median
@@ -29,6 +29,12 @@ def build_replay_report(repository: Repository, candle_lookup: dict[str, list[Ca
     counts = Counter(row["signal_type"] for row in signals)
     early_rows = [row for row in signals if row["signal_type"] == "EARLY"]
     daily = Counter(_day(row["candle_time_ms"]) for row in signals)
+    daily_by_type = {
+        day: {signal_type: sum(row["signal_type"] == signal_type and _day(row["candle_time_ms"]) == day for row in signals)
+              for signal_type in ("PREPARE", "EARLY", "CONFIRMED")}
+        for day in _period_days(start_ms, end_ms)
+    }
+    early_hourly = Counter(_hour(row["candle_time_ms"]) for row in early_rows)
     early_days = sorted({_day(row["candle_time_ms"]) for row in early_rows})
     days = max(1, (end_ms - start_ms) / (24 * HOUR_MS))
     outcomes = [_outcome(row, candle_lookup.get(row["symbol"], [])) for row in early_rows]
@@ -39,12 +45,17 @@ def build_replay_report(repository: Repository, candle_lookup: dict[str, list[Ca
             "prepare_per_day": counts["PREPARE"] / days, "early_per_day": counts["EARLY"] / days,
             "confirmed_per_day": counts["CONFIRMED"] / days, "median_signals_per_day": median(daily.values()) if daily else 0,
             "maximum_signals_per_day": max(daily.values(), default=0), "maximum_gap_without_early_days": _max_gap(early_days, start_ms, end_ms),
+            "maximum_early_per_hour": max(early_hourly.values(), default=0),
         },
+        "daily_counts": daily_by_type,
         "symbols": dict(Counter(row["symbol"] for row in signals)),
         "event_states": {row["state"]: row["count"] for row in event_rows},
         "prepare_without_breakout": sum(row["count"] for row in event_rows if row["state"] == "EXPIRED_NO_BREAKOUT"),
         "early_without_confirmed": sum(row["count"] for row in event_rows if row["state"] == "EARLY_UNCONFIRMED"),
         "early_outcomes": outcomes,
+        "outcome_summary": _outcome_summary(outcomes),
+        "semantic_duplicate_episodes": _semantic_duplicates(repository),
+        "target_symbol_replay": _target_symbol_replay(repository),
     }
     (output / "replay_report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     _write_outcomes(output / "early_outcomes.csv", outcomes)
@@ -87,8 +98,62 @@ def _max_gap(days: list[str], start_ms: int, end_ms: int) -> int:
     return longest
 
 
+def _outcome_summary(outcomes: list[dict]) -> dict:
+    result: dict[str, dict] = {}
+    for horizon in (24, 72):
+        mfes = [row[f"mfe_{horizon}h_pct"] for row in outcomes if row[f"mfe_{horizon}h_pct"] is not None]
+        maes = [row[f"mae_{horizon}h_pct"] for row in outcomes if row[f"mae_{horizon}h_pct"] is not None]
+        returns = [row[f"return_{horizon}h_pct"] for row in outcomes if row[f"return_{horizon}h_pct"] is not None]
+        result[f"{horizon}h"] = {
+            "mfe_at_least_5pct": sum(value >= 5 for value in mfes),
+            "mfe_at_least_10pct": sum(value >= 10 for value in mfes),
+            "mfe_at_least_20pct": sum(value >= 20 for value in mfes),
+            "median_mfe_pct": median(mfes) if mfes else None,
+            "median_mae_pct": median(maes) if maes else None,
+            "median_return_pct": median(returns) if returns else None,
+        }
+    return result
+
+
+def _semantic_duplicates(repository: Repository) -> dict:
+    """Detect repeated lifecycle labels per squeeze episode, independently of row identity."""
+    with repository._connect() as conn:
+        rows = conn.execute(
+            """SELECT event_id, signal_type, COUNT(*) AS count FROM signals
+               GROUP BY event_id, signal_type HAVING COUNT(*) > 1"""
+        ).fetchall()
+    return {"duplicate_event_signal_groups": len(rows), "duplicate_signal_rows": sum(row["count"] - 1 for row in rows)}
+
+
+def _target_symbol_replay(repository: Repository) -> dict[str, dict]:
+    result: dict[str, dict] = {}
+    with repository._connect() as conn:
+        for symbol in ("SOONUSDT", "ONUSDT", "COTIUSDT"):
+            events = conn.execute(
+                """SELECT event_id, squeeze_anchor_time_ms, state, minimum_bb_width, minimum_bb_width_time_ms
+                   FROM impulse_events WHERE symbol=? ORDER BY squeeze_anchor_time_ms""", (symbol,)
+            ).fetchall()
+            signals = conn.execute(
+                """SELECT s.signal_type, s.candle_time_ms, s.price, s.breakout_level
+                   FROM signals s JOIN impulse_events e ON e.event_id=s.event_id WHERE e.symbol=?
+                   ORDER BY s.candle_time_ms""", (symbol,)
+            ).fetchall()
+            result[symbol] = {"events": [dict(row) for row in events], "signals": [dict(row) for row in signals]}
+    return result
+
+
 def _day(ms: int) -> str:
     return datetime.fromtimestamp(ms / 1000, timezone.utc).strftime("%Y-%m-%d")
+
+
+def _hour(ms: int) -> str:
+    return datetime.fromtimestamp(ms / 1000, timezone.utc).strftime("%Y-%m-%dT%H:00:00Z")
+
+
+def _period_days(start_ms: int, end_ms: int) -> list[str]:
+    start = datetime.fromtimestamp(start_ms / 1000, timezone.utc).date()
+    end = datetime.fromtimestamp(end_ms / 1000, timezone.utc).date()
+    return [start.fromordinal(day).isoformat() for day in range(start.toordinal(), end.toordinal() + 1)]
 
 
 def _iso(ms: int) -> str:

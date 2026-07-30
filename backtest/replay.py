@@ -5,9 +5,10 @@ from dataclasses import dataclass
 
 from config.settings import Settings
 from market.models import Candle
-from runner import HOUR_MS, ImpulseRunner, _count_features, _empty_diagnostics
+from market.history_store import CandleStore
+from runner import HOUR_MS, ImpulseRunner, _count_features, _empty_diagnostics, _with_episode
 from strategies.features import calculate_features
-from strategies.impulse_simple_v1 import calculate_squeezes, squeeze_anchor_at
+from strategies.impulse_simple_v1 import calculate_episode_series, calculate_squeezes
 
 
 @dataclass(frozen=True)
@@ -23,24 +24,25 @@ class ReplayResult:
 class ReplayEngine:
     """Runs the same event machine as live, one closed 1H candle at a time."""
 
-    def __init__(self, settings: Settings, database: str) -> None:
+    def __init__(self, settings: Settings, database: str, *, cache_database: str | None = None) -> None:
         self.runner = ImpulseRunner(settings, database, charts_dir="data/replay_charts")
         self.settings = settings
+        self.cache = CandleStore(cache_database) if cache_database is not None else self.runner.candles
 
     def run(self, days: int | None = None, *, symbols: list[str] | None = None,
             end_ms: int | None = None) -> ReplayResult:
         end_ms = end_ms or int(time.time() * 1000)
         days = days or self.settings.backtest.period_days
         start_ms = end_ms - days * 24 * HOUR_MS
-        universe = symbols if symbols is not None else self.runner.refresh_universe()
+        universe = symbols if symbols is not None else self._cached_universe()
         diagnostics = _empty_diagnostics(); diagnostics["universe_total"] = len(universe)
         errors = 0; analyzed = 0
         for index, symbol in enumerate(universe, start=1):
             if index == 1 or index % 10 == 0:
                 print(f"[REPLAY] symbol={index}/{len(universe)} current={symbol}", flush=True)
             try:
-                one_hour = self.runner._load_candles(symbol, "60", start_ms - 3 * 24 * HOUR_MS, end_ms)
-                four_hour = self.runner._load_candles(symbol, "240", start_ms - 35 * 24 * HOUR_MS, end_ms)
+                one_hour = self._load_cached(symbol, "60", start_ms - 3 * 24 * HOUR_MS, end_ms)
+                four_hour = self._load_cached(symbol, "240", start_ms - 35 * 24 * HOUR_MS, end_ms)
                 if not one_hour or not four_hour:
                     continue
                 self._replay_symbol(symbol, one_hour, four_hour, start_ms, end_ms, diagnostics)
@@ -49,24 +51,49 @@ class ReplayEngine:
                 errors += 1
         return ReplayResult(start_ms, end_ms, len(universe), analyzed, errors, diagnostics)
 
+    def _cached_universe(self) -> list[str]:
+        with self.cache._connect() as conn:
+            rows = conn.execute(
+                """SELECT DISTINCT h.symbol FROM ohlcv_cache h
+                   WHERE h.source='bybit-last-price' AND h.interval='60'
+                   AND EXISTS (SELECT 1 FROM ohlcv_cache f WHERE f.source=h.source AND f.symbol=h.symbol AND f.interval='240')
+                   ORDER BY h.symbol"""
+            ).fetchall()
+        return [row["symbol"] for row in rows if row["symbol"] not in self.settings.market.excluded_symbols]
+
+    def _load_cached(self, symbol: str, interval: str, start_ms: int, end_ms: int) -> list[Candle]:
+        from market.validators import timeframe_ms
+
+        span = timeframe_ms(interval)
+        start = (start_ms // span) * span
+        last_closed_start = (end_ms // span) * span - span
+        return self.cache.get_closed("bybit-last-price", symbol, interval, start, last_closed_start, end_ms)
+
     def _replay_symbol(
         self, symbol: str, one_hour: list[Candle], four_hour: list[Candle], start_ms: int,
         end_ms: int, diagnostics: dict[str, int]
     ) -> None:
         features = calculate_features(one_hour, self.settings)
         squeezes = calculate_squeezes(four_hour, self.settings)
+        episodes = calculate_episode_series(squeezes, four_hour, self.settings)
+        closed_4h_count = 0
         for candle, snapshot in zip(one_hour, features):
             if not start_ms <= candle.start_ms <= end_ms:
                 continue
-            anchor = squeeze_anchor_at(squeezes, four_hour, candle.start_ms + HOUR_MS, self.settings)
-            if anchor is None:
+            at_ms = candle.start_ms + HOUR_MS
+            while closed_4h_count < len(four_hour) and four_hour[closed_4h_count].start_ms + 4 * HOUR_MS <= at_ms:
+                closed_4h_count += 1
+            episode = episodes[closed_4h_count - 1] if closed_4h_count else None
+            if episode is None:
                 continue
             diagnostics["squeeze_recent"] += 1
             event = self.runner.repository.get_or_create_event(
-                exchange="bybit", symbol=symbol, squeeze_anchor_time_ms=anchor.candle_time_ms,
-                squeeze_percentile=anchor.percentile, now_ms=candle.start_ms,
+                exchange="bybit", symbol=symbol, squeeze_anchor_time_ms=episode.start_time_ms,
+                squeeze_percentile=episode.start_percentile, minimum_bb_width=episode.minimum_bb_width,
+                minimum_bb_width_time_ms=episode.minimum_bb_width_time_ms, now_ms=candle.start_ms,
                 config_version=self.settings.strategy.config_version,
             )
+            snapshot = _with_episode(snapshot, episode)
             _count_features(snapshot, diagnostics)
             diagnostics["features_3_of_5"] += int(snapshot.features_count >= self.settings.states.prepare_min_features)
             diagnostics["breakout_detected"] += int(snapshot.breakout)

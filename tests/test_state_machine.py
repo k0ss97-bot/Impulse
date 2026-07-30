@@ -18,9 +18,10 @@ def snapshot(time_ms: int, close: float, *, count: int, local_high: float | None
     flags = [index < count for index in range(5)]
     return FeatureSnapshot(
         candle_time_ms=time_ms, close=close, sma5=sma5, sma10=sma10, sma30=sma30,
-        macd=macd, macd_signal=0, macd_histogram=0, rsi=55, local_high_20=local_high,
+        macd=macd, macd_signal=0, macd_histogram=0, rsi=55, base_high=local_high,
         distance_to_high_pct=0, feature_a=flags[0], feature_b=flags[1], feature_c=flags[2],
         feature_d=flags[3], feature_e=flags[4], volume_ratio=1,
+        minimum_episode_bb_width=.01, current_bb_width=.012, previous_closed_4h_bb_width=.011,
     )
 
 
@@ -32,6 +33,7 @@ class StateMachineTests(unittest.TestCase):
         self.machine = StateMachine(self.repository, self.settings)
         self.event = self.repository.get_or_create_event(
             exchange="bybit", symbol="TESTUSDT", squeeze_anchor_time_ms=0, squeeze_percentile=.2,
+            minimum_bb_width=.01, minimum_bb_width_time_ms=0,
             now_ms=0, config_version=self.settings.strategy.config_version,
         )
 

@@ -23,7 +23,7 @@ class ChartTests(unittest.TestCase):
         snapshot = FeatureSnapshot(one_hour[300].start_ms, one_hour[300].close, 399, 398, 391, 2, 1, 1, 60,
                                    399, 0, True, True, True, True, True, 1)
         action = EventAction("EARLY", f"bybit:TESTUSDT:{60 * 4 * hour}", snapshot.candle_time_ms, snapshot.close,
-                             snapshot.local_high_20, 1, "ранний", snapshot)
+                             snapshot.base_high, 1, "ранний", snapshot)
         with tempfile.TemporaryDirectory() as directory:
             chart = render_chart("TESTUSDT", action, four_hour, one_hour, settings, Path(directory))
             self.assertIsNotNone(chart)

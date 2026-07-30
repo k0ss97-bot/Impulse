@@ -10,6 +10,8 @@ class ImpulseEvent:
     symbol: str
     squeeze_anchor_time_ms: int
     squeeze_percentile: float
+    minimum_bb_width: float | None
+    minimum_bb_width_time_ms: int | None
     state: str
     prepare_time_ms: int | None
     early_time_ms: int | None

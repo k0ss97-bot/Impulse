@@ -39,6 +39,7 @@ class Repository:
                 CREATE TABLE IF NOT EXISTS impulse_events (
                     event_id TEXT PRIMARY KEY, exchange TEXT NOT NULL, symbol TEXT NOT NULL,
                     squeeze_anchor_time_ms INTEGER NOT NULL, squeeze_percentile REAL NOT NULL,
+                    minimum_bb_width REAL, minimum_bb_width_time_ms INTEGER,
                     state TEXT NOT NULL, prepare_time_ms INTEGER, early_time_ms INTEGER,
                     confirmed_time_ms INTEGER, breakout_level REAL, prepare_skipped_same_bar INTEGER NOT NULL DEFAULT 0,
                     created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL, closed_at_ms INTEGER,
@@ -48,10 +49,11 @@ class Repository:
                 CREATE TABLE IF NOT EXISTS feature_snapshots (
                     event_id TEXT NOT NULL, candle_time_ms INTEGER NOT NULL, close REAL NOT NULL,
                     sma5 REAL, sma10 REAL, sma30 REAL, macd REAL, macd_signal REAL, macd_histogram REAL, rsi REAL,
-                    local_high_20 REAL, distance_to_high_pct REAL, feature_a INTEGER NOT NULL, feature_b INTEGER NOT NULL,
+                    base_high REAL, distance_to_high_pct REAL, feature_a INTEGER NOT NULL, feature_b INTEGER NOT NULL,
                     feature_c INTEGER NOT NULL, feature_d INTEGER NOT NULL, feature_e INTEGER NOT NULL,
                     features_count INTEGER NOT NULL, volume_ratio REAL, oi_change_1h REAL, oi_change_4h REAL,
-                    funding REAL, btc_return_4h REAL, PRIMARY KEY(event_id, candle_time_ms)
+                    funding REAL, btc_return_4h REAL, minimum_episode_bb_width REAL, current_bb_width REAL,
+                    previous_closed_4h_bb_width REAL, PRIMARY KEY(event_id, candle_time_ms)
                 );
                 CREATE TABLE IF NOT EXISTS signals (
                     signal_id TEXT PRIMARY KEY, event_id TEXT NOT NULL, signal_type TEXT NOT NULL,
@@ -74,6 +76,18 @@ class Repository:
                 );
                 """
             )
+            self._ensure_column(conn, "impulse_events", "minimum_bb_width", "REAL")
+            self._ensure_column(conn, "impulse_events", "minimum_bb_width_time_ms", "INTEGER")
+            self._ensure_column(conn, "feature_snapshots", "base_high", "REAL")
+            self._ensure_column(conn, "feature_snapshots", "minimum_episode_bb_width", "REAL")
+            self._ensure_column(conn, "feature_snapshots", "current_bb_width", "REAL")
+            self._ensure_column(conn, "feature_snapshots", "previous_closed_4h_bb_width", "REAL")
+
+    @staticmethod
+    def _ensure_column(conn: sqlite3.Connection, table: str, column: str, definition: str) -> None:
+        columns = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+        if column not in columns:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
     def begin_scan(self, timeframe: str, universe_size: int, started_at_ms: int, config_version: str) -> str:
         run_id = str(uuid.uuid4())
@@ -97,16 +111,24 @@ class Repository:
 
     def get_or_create_event(
         self, *, exchange: str, symbol: str, squeeze_anchor_time_ms: int, squeeze_percentile: float,
+        minimum_bb_width: float, minimum_bb_width_time_ms: int,
         now_ms: int, config_version: str
     ) -> ImpulseEvent:
         event_id = f"{exchange}:{symbol}:{squeeze_anchor_time_ms}"
         with self._connect() as conn:
             conn.execute(
-                """INSERT OR IGNORE INTO impulse_events(
-                    event_id, exchange, symbol, squeeze_anchor_time_ms, squeeze_percentile, state,
+                """INSERT INTO impulse_events(
+                    event_id, exchange, symbol, squeeze_anchor_time_ms, squeeze_percentile,
+                    minimum_bb_width, minimum_bb_width_time_ms, state,
                     created_at_ms, updated_at_ms, config_version
-                ) VALUES (?, ?, ?, ?, ?, 'SQUEEZE_ACTIVE', ?, ?, ?)""",
-                (event_id, exchange, symbol, squeeze_anchor_time_ms, squeeze_percentile, now_ms, now_ms, config_version),
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'SQUEEZE_ACTIVE', ?, ?, ?)
+                ON CONFLICT(event_id) DO UPDATE SET
+                    minimum_bb_width=MIN(impulse_events.minimum_bb_width, excluded.minimum_bb_width),
+                    minimum_bb_width_time_ms=CASE WHEN excluded.minimum_bb_width < impulse_events.minimum_bb_width
+                        THEN excluded.minimum_bb_width_time_ms ELSE impulse_events.minimum_bb_width_time_ms END,
+                    updated_at_ms=excluded.updated_at_ms""",
+                (event_id, exchange, symbol, squeeze_anchor_time_ms, squeeze_percentile, minimum_bb_width,
+                 minimum_bb_width_time_ms, now_ms, now_ms, config_version),
             )
         return self.get_event(event_id)
 
@@ -154,12 +176,18 @@ class Repository:
     ) -> None:
         with self._connect() as conn:
             conn.execute(
-                """INSERT OR REPLACE INTO feature_snapshots VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                """INSERT OR REPLACE INTO feature_snapshots(
+                    event_id,candle_time_ms,close,sma5,sma10,sma30,macd,macd_signal,macd_histogram,rsi,base_high,
+                    distance_to_high_pct,feature_a,feature_b,feature_c,feature_d,feature_e,features_count,volume_ratio,
+                    oi_change_1h,oi_change_4h,funding,btc_return_4h,minimum_episode_bb_width,current_bb_width,
+                    previous_closed_4h_bb_width
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (event_id, snapshot.candle_time_ms, snapshot.close, snapshot.sma5, snapshot.sma10, snapshot.sma30,
-                 snapshot.macd, snapshot.macd_signal, snapshot.macd_histogram, snapshot.rsi, snapshot.local_high_20,
+                 snapshot.macd, snapshot.macd_signal, snapshot.macd_histogram, snapshot.rsi, snapshot.base_high,
                  snapshot.distance_to_high_pct, int(snapshot.feature_a), int(snapshot.feature_b), int(snapshot.feature_c),
                  int(snapshot.feature_d), int(snapshot.feature_e), snapshot.features_count, snapshot.volume_ratio,
-                 oi_change_1h, oi_change_4h, funding, btc_return_4h),
+                 oi_change_1h, oi_change_4h, funding, btc_return_4h, snapshot.minimum_episode_bb_width,
+                 snapshot.current_bb_width, snapshot.previous_closed_4h_bb_width),
             )
 
     def record_signal(
@@ -331,6 +359,7 @@ def _event_from_row(row: sqlite3.Row) -> ImpulseEvent:
     return ImpulseEvent(
         event_id=row["event_id"], exchange=row["exchange"], symbol=row["symbol"],
         squeeze_anchor_time_ms=row["squeeze_anchor_time_ms"], squeeze_percentile=row["squeeze_percentile"],
+        minimum_bb_width=row["minimum_bb_width"], minimum_bb_width_time_ms=row["minimum_bb_width_time_ms"],
         state=row["state"], prepare_time_ms=row["prepare_time_ms"], early_time_ms=row["early_time_ms"],
         confirmed_time_ms=row["confirmed_time_ms"], breakout_level=row["breakout_level"],
         prepare_skipped_same_bar=bool(row["prepare_skipped_same_bar"]), close_reason=row["close_reason"],
