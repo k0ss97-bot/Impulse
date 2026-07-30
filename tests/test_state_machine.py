@@ -64,6 +64,19 @@ class StateMachineTests(unittest.TestCase):
         self.assertEqual(len(queued), 1)
         self.assertEqual(queued[0].idempotency_key, f"{self.event.event_id}:PREPARE")
 
+        # Reopen the same SQLite file as a fresh process would; delivery state survives.
+        reopened = Repository(Path(self.temp.name) / "state.db")
+        self.assertEqual(len(reopened.due_outbox(HOUR)), 1)
+        self.assertEqual(
+            reopened.transition_signal_and_enqueue(
+                event_id=self.event.event_id, now_ms=HOUR + 1, state="PREPARE", signal_type="PREPARE",
+                candle_time_ms=HOUR, price=99, breakout_level=100, extension_pct=None, extension_label=None,
+                features_count=3, event_updates={}, payload="duplicate attempt", chart_path=None,
+            ),
+            False,
+        )
+        self.assertEqual(len(reopened.due_outbox(HOUR)), 1)
+
     def test_no_delayed_confirmation_attempt(self) -> None:
         self.machine.process(self.event, snapshot(HOUR, 101, count=4, local_high=100, macd=1), HOUR)
         self.machine.process(self.repository.get_event(self.event.event_id),
