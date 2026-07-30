@@ -15,7 +15,7 @@ HOUR_MS = 60 * 60 * 1000
 
 
 def build_replay_report(repository: Repository, candle_lookup: dict[str, list[Candle]], start_ms: int,
-                        end_ms: int, output_dir: str | Path) -> dict:
+                        end_ms: int, output_dir: str | Path, *, audit: dict | None = None) -> dict:
     """Frequency is primary. MFE/MAE are outcome observations, never filters."""
     output = Path(output_dir); output.mkdir(parents=True, exist_ok=True)
     with repository._connect() as conn:
@@ -39,6 +39,7 @@ def build_replay_report(repository: Repository, candle_lookup: dict[str, list[Ca
     days = max(1, (end_ms - start_ms) / (24 * HOUR_MS))
     outcomes = [_outcome(row, candle_lookup.get(row["symbol"], [])) for row in early_rows]
     report = {
+        "audit": audit or {},
         "period": {"start_utc": _iso(start_ms), "end_utc": _iso(end_ms), "days": days},
         "frequency": {
             "prepare_total": counts["PREPARE"], "early_total": counts["EARLY"], "confirmed_total": counts["CONFIRMED"],

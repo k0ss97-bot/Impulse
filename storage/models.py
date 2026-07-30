@@ -26,7 +26,10 @@ class OutboxItem:
     notification_id: str
     idempotency_key: str
     signal_id: str
+    event_id: str
     signal_type: str
+    candle_time_ms: int
     payload: str
     chart_path: str | None
     attempts: int
+    telegram_message_id: int | None = None

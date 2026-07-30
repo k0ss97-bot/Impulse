@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import logging
+import subprocess
 import time
+from dataclasses import asdict
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -75,7 +79,12 @@ class ImpulseRunner:
             except Exception as error:  # One bad listing must not interrupt the market-wide scan.
                 errors += 1
                 LOG.warning("symbol=%s scan failed: %s", symbol, error)
-        sent, failed = drain_outbox(self.repository, self.telegram, now_ms)
+        if self.settings.notifications.prepare_digest_enabled:
+            self.repository.queue_prepare_digest(now_ms, self.settings.notifications.prepare_digest_interval_hours)
+        sent, failed = drain_outbox(
+            self.repository, self.telegram, now_ms,
+            early_batch_threshold=self.settings.notifications.early_batch_threshold_per_hour,
+        )
         diagnostics["telegram_sent"] += sent
         diagnostics["telegram_failed"] += failed
         self.repository.finish_scan(run_id, int(time.time() * 1000), diagnostics["data_ok"], errors, diagnostics)
@@ -307,7 +316,21 @@ def main() -> None:
             for symbol in symbols
         }
         report = build_replay_report(
-            replay.runner.repository, candle_lookup, result.period_start_ms, result.period_end_ms, args.report_dir
+            replay.runner.repository, candle_lookup, result.period_start_ms, result.period_end_ms, args.report_dir,
+            audit={
+                "run_id": result.run_id,
+                "commit_hash": _git_commit_hash(),
+                "config_hash": _config_hash(settings),
+                "universe_hash": result.universe_hash,
+                "started_at": _iso(result.started_at_ms),
+                "completed_at": _iso(result.completed_at_ms),
+                "database_path": str(Path(args.database).resolve()),
+                "cache_database_path": str(Path(args.cache_database).resolve()) if args.cache_database else None,
+                "processed_symbols": result.symbols_analyzed,
+                "universe_symbols": result.symbols_requested,
+                "replay_errors": result.errors,
+                "excluded_symbols": result.excluded_symbols,
+            },
         )
         if not args.no_charts:
             from backtest.visuals import generate_visual_samples
@@ -326,6 +349,22 @@ def main() -> None:
         print(report["frequency"])
         return
     runner.scan(args.timeframe, symbols=args.symbols)
+
+
+def _config_hash(settings: Settings) -> str:
+    payload = json.dumps(asdict(settings), sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _git_commit_hash() -> str:
+    try:
+        return subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    except Exception:
+        return "unknown"
+
+
+def _iso(milliseconds: int) -> str:
+    return datetime.fromtimestamp(milliseconds / 1000, timezone.utc).isoformat()
 
 
 if __name__ == "__main__":

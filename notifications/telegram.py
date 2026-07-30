@@ -34,18 +34,17 @@ class TelegramClient:
     def get_me(self) -> dict:
         return self._post_json("getMe", {})
 
-    def send(self, text: str, chart_path: str | None = None) -> None:
+    def send(self, text: str, chart_path: str | None = None, reply_to_message_id: int | None = None) -> dict | None:
         if not self.enabled:
-            return
+            return None
         if chart_path and Path(chart_path).is_file():
-            self._post_multipart("sendPhoto", text, Path(chart_path))
-        else:
-            self._post_json("sendMessage", self._message_payload(text))
+            return self._post_multipart("sendPhoto", text, Path(chart_path), reply_to_message_id=reply_to_message_id)
+        return self._post_json("sendMessage", self._message_payload(text, reply_to_message_id=reply_to_message_id))
 
     def send_test_message(self) -> None:
         self.send("🧪 Impulse Simple: проверка Telegram-доставки.")
 
-    def _message_payload(self, text: str) -> dict:
+    def _message_payload(self, text: str, reply_to_message_id: int | None = None) -> dict:
         payload: dict[str, str | bool] = {
             "chat_id": self.chat_id,
             "text": text,
@@ -53,6 +52,9 @@ class TelegramClient:
         }
         if self.thread_id:
             payload["message_thread_id"] = self.thread_id
+        if reply_to_message_id is not None:
+            payload["reply_to_message_id"] = reply_to_message_id
+            payload["allow_sending_without_reply"] = False
         return payload
 
     def _post_json(self, method: str, payload: dict) -> dict:
@@ -63,11 +65,16 @@ class TelegramClient:
         )
         return self._request(request)
 
-    def _post_multipart(self, method: str, caption: str, chart_path: Path) -> dict:
+    def _post_multipart(
+        self, method: str, caption: str, chart_path: Path, reply_to_message_id: int | None = None
+    ) -> dict:
         boundary = f"----impulse-simple-{uuid.uuid4().hex}"
         fields = {"chat_id": self.chat_id, "caption": caption}
         if self.thread_id:
             fields["message_thread_id"] = self.thread_id
+        if reply_to_message_id is not None:
+            fields["reply_to_message_id"] = str(reply_to_message_id)
+            fields["allow_sending_without_reply"] = "false"
         chunks: list[bytes] = []
         for name, value in fields.items():
             chunks.extend([

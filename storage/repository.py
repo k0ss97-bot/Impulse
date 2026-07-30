@@ -65,7 +65,12 @@ class Repository:
                 CREATE TABLE IF NOT EXISTS notification_outbox (
                     notification_id TEXT PRIMARY KEY, idempotency_key TEXT NOT NULL UNIQUE, signal_id TEXT NOT NULL UNIQUE,
                     payload TEXT NOT NULL, chart_path TEXT, attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT,
-                    next_retry_at_ms INTEGER NOT NULL, sent_at_ms INTEGER, status TEXT NOT NULL
+                    next_retry_at_ms INTEGER NOT NULL, sent_at_ms INTEGER, status TEXT NOT NULL,
+                    telegram_message_id INTEGER
+                );
+                CREATE TABLE IF NOT EXISTS prepare_digests (
+                    bucket_start_ms INTEGER PRIMARY KEY, bucket_end_ms INTEGER NOT NULL,
+                    notification_id TEXT, queued_at_ms INTEGER NOT NULL, sent_at_ms INTEGER
                 );
                 CREATE TABLE IF NOT EXISTS health_reports (
                     report_day TEXT PRIMARY KEY, payload TEXT NOT NULL, queued_at_ms INTEGER NOT NULL, sent_at_ms INTEGER
@@ -82,6 +87,7 @@ class Repository:
             self._ensure_column(conn, "feature_snapshots", "minimum_episode_bb_width", "REAL")
             self._ensure_column(conn, "feature_snapshots", "current_bb_width", "REAL")
             self._ensure_column(conn, "feature_snapshots", "previous_closed_4h_bb_width", "REAL")
+            self._ensure_column(conn, "notification_outbox", "telegram_message_id", "INTEGER")
 
     @staticmethod
     def _ensure_column(conn: sqlite3.Connection, table: str, column: str, definition: str) -> None:
@@ -263,29 +269,86 @@ class Repository:
             return False
         return True
 
+    def queue_prepare_digest(self, now_ms: int, interval_hours: int) -> bool:
+        interval_ms = interval_hours * 60 * 60 * 1000
+        bucket_end = (now_ms // interval_ms) * interval_ms
+        bucket_start = bucket_end - interval_ms
+        if bucket_start < 0:
+            return False
+        with self._connect() as conn:
+            count = conn.execute(
+                """SELECT COUNT(*) FROM signals
+                   WHERE signal_type='PREPARE' AND candle_time_ms>=? AND candle_time_ms<?""",
+                (bucket_start, bucket_end),
+            ).fetchone()[0]
+            if count == 0:
+                return False
+            notification_id = str(uuid.uuid4())
+            try:
+                conn.execute(
+                    """INSERT INTO prepare_digests(bucket_start_ms,bucket_end_ms,notification_id,queued_at_ms)
+                       VALUES (?, ?, ?, ?)""",
+                    (bucket_start, bucket_end, notification_id, now_ms),
+                )
+            except sqlite3.IntegrityError:
+                return False
+            payload = self._format_prepare_digest(conn, bucket_start, bucket_end)
+            conn.execute(
+                """INSERT INTO notification_outbox(
+                    notification_id,idempotency_key,signal_id,payload,chart_path,next_retry_at_ms,status
+                ) VALUES (?, ?, ?, ?, NULL, ?, 'PENDING')""",
+                (notification_id, f"PREPARE_DIGEST:{bucket_start}", notification_id, payload, now_ms),
+            )
+        return True
+
+    def _format_prepare_digest(self, conn: sqlite3.Connection, bucket_start_ms: int, bucket_end_ms: int) -> str:
+        rows = conn.execute(
+            """SELECT e.symbol, s.candle_time_ms, s.price, s.features_count
+               FROM signals s JOIN impulse_events e ON e.event_id=s.event_id
+               WHERE s.signal_type='PREPARE' AND s.candle_time_ms>=? AND s.candle_time_ms<?
+               ORDER BY s.candle_time_ms, e.symbol""",
+            (bucket_start_ms, bucket_end_ms),
+        ).fetchall()
+        lines = [
+            "PREPARE digest - Impulse Simple",
+            f"Window UTC: {_utc(bucket_start_ms)} - {_utc(bucket_end_ms)}",
+            f"Total PREPARE: {len(rows)}",
+            "",
+        ]
+        for row in rows:
+            lines.append(f"{_utc(row['candle_time_ms'])} {row['symbol']} price={row['price']:g} features={row['features_count']}/5")
+        return "\n".join(lines)
+
     def due_outbox(self, now_ms: int, limit: int = 50) -> list[OutboxItem]:
         with self._connect() as conn:
             rows = conn.execute(
-                """SELECT o.*, s.signal_type FROM notification_outbox o
-                   JOIN signals s ON s.signal_id=o.signal_id
+                """SELECT o.*, s.signal_type, s.event_id, s.candle_time_ms FROM notification_outbox o
+                   LEFT JOIN signals s ON s.signal_id=o.signal_id
                    WHERE o.status='PENDING' AND o.next_retry_at_ms<=?
                    ORDER BY o.next_retry_at_ms LIMIT ?""",
                 (now_ms, limit),
             ).fetchall()
         return [
-            OutboxItem(row["notification_id"], row["idempotency_key"], row["signal_id"], row["signal_type"],
-                       row["payload"], row["chart_path"], row["attempts"])
+            OutboxItem(row["notification_id"], row["idempotency_key"], row["signal_id"],
+                       row["event_id"] or "", row["signal_type"] or "DIGEST", int(row["candle_time_ms"] or 0),
+                       row["payload"], row["chart_path"], row["attempts"], row["telegram_message_id"])
             for row in rows
         ]
 
-    def mark_outbox_sent(self, notification_id: str, sent_at_ms: int) -> None:
+    def mark_outbox_sent(self, notification_id: str, sent_at_ms: int, telegram_message_id: int | None = None) -> None:
         with self._connect() as conn:
-            conn.execute("UPDATE notification_outbox SET status='SENT', sent_at_ms=? WHERE notification_id=?",
-                         (sent_at_ms, notification_id))
+            conn.execute(
+                "UPDATE notification_outbox SET status='SENT', sent_at_ms=?, telegram_message_id=? WHERE notification_id=?",
+                (sent_at_ms, telegram_message_id, notification_id),
+            )
             conn.execute(
                 """UPDATE signals SET telegram_status='SENT' WHERE signal_id=(
                     SELECT signal_id FROM notification_outbox WHERE notification_id=?
                 )""", (notification_id,)
+            )
+            conn.execute(
+                "UPDATE prepare_digests SET sent_at_ms=? WHERE notification_id=?",
+                (sent_at_ms, notification_id),
             )
 
     def retry_outbox(self, notification_id: str, error: str, next_retry_at_ms: int) -> None:
@@ -294,6 +357,17 @@ class Repository:
                 """UPDATE notification_outbox SET attempts=attempts+1,last_error=?,next_retry_at_ms=?
                    WHERE notification_id=?""", (error[:500], next_retry_at_ms, notification_id)
             )
+
+    def early_message_id_for_event(self, event_id: str) -> int | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                """SELECT o.telegram_message_id FROM notification_outbox o
+                   JOIN signals s ON s.signal_id=o.signal_id
+                   WHERE s.event_id=? AND s.signal_type='EARLY' AND o.status='SENT'
+                   ORDER BY o.sent_at_ms DESC LIMIT 1""",
+                (event_id,),
+            ).fetchone()
+        return None if row is None or row["telegram_message_id"] is None else int(row["telegram_message_id"])
 
     def list_signals(self, start_ms: int | None = None, end_ms: int | None = None) -> list[sqlite3.Row]:
         clause, params = "", []
@@ -353,6 +427,12 @@ class Repository:
     def mark_daily_health_sent(self, report_day: str, now_ms: int) -> None:
         with self._connect() as conn:
             conn.execute("UPDATE health_reports SET sent_at_ms=? WHERE report_day=?", (now_ms, report_day))
+
+
+def _utc(milliseconds: int) -> str:
+    from datetime import datetime, timezone
+
+    return datetime.fromtimestamp(milliseconds / 1000, timezone.utc).strftime("%Y-%m-%d %H:%M")
 
 
 def _event_from_row(row: sqlite3.Row) -> ImpulseEvent:

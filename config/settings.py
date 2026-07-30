@@ -120,6 +120,9 @@ class NotificationSettings:
     send_overheated: bool
     attach_chart: bool
     daily_health_report: bool
+    prepare_digest_enabled: bool = False
+    prepare_digest_interval_hours: int = 4
+    early_batch_threshold_per_hour: int = 3
 
 
 @dataclass(frozen=True)

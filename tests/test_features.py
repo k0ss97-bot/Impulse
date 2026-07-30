@@ -26,9 +26,9 @@ class FeatureTests(unittest.TestCase):
         settings = load_settings()
         candles = [
             Candle(i * 3_600_000, 9.0, 10.0, 8.0, 9.0, 10.0, 90.0)
-            for i in range(20)
+            for i in range(72)
         ]
-        candles.append(Candle(20 * 3_600_000, 9.0, 100.0, 8.0, 11.0, 10.0, 90.0))
+        candles.append(Candle(72 * 3_600_000, 9.0, 100.0, 8.0, 11.0, 10.0, 90.0))
         snapshot = calculate_features(candles, settings)[-1]
         self.assertEqual(snapshot.base_high, 10.0)
         self.assertTrue(snapshot.breakout)

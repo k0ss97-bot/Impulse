@@ -1,6 +1,6 @@
 strategy:
-  name: impulse-simple-v1.1
-  config_version: "1.1"
+  name: impulse-simple-v1.1-C
+  config_version: "1.1-C"
   signal_only: true
   auto_trading_enabled: false
 
@@ -19,11 +19,11 @@ bollinger:
   ddof: 0
   percentile_lookback_4h: 120
   percentile_min_history_4h: 40
-  squeeze_percentile_max: 0.20
+  squeeze_percentile_max: 0.15
   squeeze_window_4h: 3
   squeeze_bars_required: 2
   squeeze_reset_percentile_min: 0.40
-  expansion_ratio: 1.10
+  expansion_ratio: 1.15
   squeeze_valid_hours: 48
 
 moving_averages:
@@ -47,7 +47,7 @@ rsi:
   min_improvements: 2
 
 base_high:
-  lookback_1h: 20
+  lookback_1h: 72
   prepare_distance_max_pct: 3.0
 
 states:
@@ -79,8 +79,11 @@ backtest:
 
 notifications:
   send_prepare: false
-  send_early: false
-  send_confirmed: false
+  send_early: true
+  send_confirmed: true
   send_overheated: false
   attach_chart: false
   daily_health_report: false
+  prepare_digest_enabled: true
+  prepare_digest_interval_hours: 4
+  early_batch_threshold_per_hour: 3

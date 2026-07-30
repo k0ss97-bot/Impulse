@@ -19,8 +19,8 @@ class SqueezeEpisodeTests(unittest.TestCase):
     def test_episode_opens_on_two_of_three_and_keeps_first_start_and_minimum(self) -> None:
         settings = load_settings()
         points = [
-            SqueezePoint(0, .04, .50), SqueezePoint(FOUR_HOURS, .03, .20),
-            SqueezePoint(2 * FOUR_HOURS, .01, .19), SqueezePoint(3 * FOUR_HOURS, .02, .20),
+            SqueezePoint(0, .04, .50), SqueezePoint(FOUR_HOURS, .03, .14),
+            SqueezePoint(2 * FOUR_HOURS, .01, .13), SqueezePoint(3 * FOUR_HOURS, .02, .14),
         ]
         episode = squeeze_episode_at(points, _candles(4), 4 * FOUR_HOURS, settings)
         self.assertIsNotNone(episode)
@@ -31,9 +31,9 @@ class SqueezeEpisodeTests(unittest.TestCase):
     def test_new_episode_requires_two_consecutive_reset_bars(self) -> None:
         settings = load_settings()
         points = [
-            SqueezePoint(0, .03, .20), SqueezePoint(FOUR_HOURS, .02, .20),
+            SqueezePoint(0, .03, .14), SqueezePoint(FOUR_HOURS, .02, .14),
             SqueezePoint(2 * FOUR_HOURS, .03, .50), SqueezePoint(3 * FOUR_HOURS, .04, .45),
-            SqueezePoint(4 * FOUR_HOURS, .03, .20), SqueezePoint(5 * FOUR_HOURS, .02, .20),
+            SqueezePoint(4 * FOUR_HOURS, .03, .14), SqueezePoint(5 * FOUR_HOURS, .02, .14),
         ]
         after_reset = squeeze_episode_at(points, _candles(6), 4 * FOUR_HOURS, settings)
         self.assertIsNone(after_reset)
