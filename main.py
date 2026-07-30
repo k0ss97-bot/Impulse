@@ -1,4 +1,4 @@
-from main_bothost import main
+from runner import main
 
 
 if __name__ == "__main__":

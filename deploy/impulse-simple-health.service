@@ -1,0 +1,9 @@
+[Unit]
+Description=Impulse Simple v1 health check and daily report
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/impulse-simple-v1
+EnvironmentFile=/opt/impulse-simple-v1/.env
+ExecStart=/opt/impulse-simple-v1/.venv/bin/python health.py --daily-report --send

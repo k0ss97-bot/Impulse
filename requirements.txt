@@ -1,1 +1,2 @@
-python-telegram-bot
+PyYAML>=6.0
+matplotlib>=3.7

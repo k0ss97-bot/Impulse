@@ -1,0 +1,30 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class ImpulseEvent:
+    event_id: str
+    exchange: str
+    symbol: str
+    squeeze_anchor_time_ms: int
+    squeeze_percentile: float
+    state: str
+    prepare_time_ms: int | None
+    early_time_ms: int | None
+    confirmed_time_ms: int | None
+    breakout_level: float | None
+    prepare_skipped_same_bar: bool
+    close_reason: str | None
+
+
+@dataclass(frozen=True)
+class OutboxItem:
+    notification_id: str
+    idempotency_key: str
+    signal_id: str
+    signal_type: str
+    payload: str
+    chart_path: str | None
+    attempts: int

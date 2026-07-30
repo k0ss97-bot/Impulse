@@ -9,4 +9,4 @@ COPY . .
 
 ENV PYTHONUNBUFFERED=1
 
-CMD ["python", "main_bothost.py"]
+CMD ["python", "runner.py", "scan", "--timeframe", "1h"]
