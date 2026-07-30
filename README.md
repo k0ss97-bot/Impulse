@@ -31,11 +31,12 @@ cp .env.example .env
 
 ## Operations
 
-Run these externally after the specified candle-close delays:
+Enable only the hourly orchestrator timer. It runs 4H first and then 1H on 4H boundaries; the separate 4H unit is manual-only. `flock` plus the orchestrator prevents parallel SQLite writers:
 
 ```bash
-python runner.py scan --timeframe 1h   # close + 60 seconds
-python runner.py scan --timeframe 4h   # close + 90 seconds
+systemctl enable --now impulse-simple-1h.timer
+python orchestrator.py                 # close + 60 seconds; 4H first at a 4H boundary
+python runner.py scan --timeframe 4h   # manual diagnostic only
 python runner.py test-telegram         # getMe, then a message in the configured thread
 python health.py                        # technical health checks
 python health.py --daily-report --send  # one administrative report per UTC day

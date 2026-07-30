@@ -1,9 +1,9 @@
 [Unit]
-Description=Impulse Simple v1 1H closed-candle scan
+Description=Impulse Simple v1 single-writer hourly orchestrator
 After=network-online.target
 
 [Service]
 Type=oneshot
 WorkingDirectory=/opt/impulse-simple-v1
 EnvironmentFile=/opt/impulse-simple-v1/.env
-ExecStart=/opt/impulse-simple-v1/.venv/bin/python runner.py scan --timeframe 1h
+ExecStart=/usr/bin/flock -n /run/lock/impulse-simple-v1.lock /opt/impulse-simple-v1/.venv/bin/python orchestrator.py

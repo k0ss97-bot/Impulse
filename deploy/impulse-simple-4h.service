@@ -1,9 +1,9 @@
 [Unit]
-Description=Impulse Simple v1 4H closed-candle scan
+Description=Impulse Simple v1 legacy manual 4H scan (do not enable with the orchestrator timer)
 After=network-online.target
 
 [Service]
 Type=oneshot
 WorkingDirectory=/opt/impulse-simple-v1
 EnvironmentFile=/opt/impulse-simple-v1/.env
-ExecStart=/opt/impulse-simple-v1/.venv/bin/python runner.py scan --timeframe 4h
+ExecStart=/usr/bin/flock -n /run/lock/impulse-simple-v1.lock /opt/impulse-simple-v1/.venv/bin/python runner.py scan --timeframe 4h

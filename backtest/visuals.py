@@ -35,12 +35,18 @@ def generate_visual_samples(
                    SELECT MAX(candle_time_ms) FROM feature_snapshots f2 WHERE f2.event_id=e.event_id
                )"""
         ).fetchall()
+        one_feature_short = conn.execute(
+            """SELECT f.*, e.symbol, e.event_id FROM feature_snapshots f
+               JOIN impulse_events e ON e.event_id=f.event_id
+               WHERE f.features_count=3 ORDER BY f.candle_time_ms, e.symbol"""
+        ).fetchall()
     by_type = {name: [row for row in signals if row["signal_type"] == name] for name in ("PREPARE", "EARLY", "CONFIRMED")}
     selections = {
         "prepare_random": _sample(rng, by_type["PREPARE"], 30),
         "early_random": _sample(rng, by_type["EARLY"], 30),
         "confirmed_all": by_type["CONFIRMED"],
         "prepare_no_breakout": _sample(rng, failed, 20),
+        "early_one_feature_short": _sample(rng, one_feature_short, 30),
         "early_highest_mfe": sorted(by_type["EARLY"], key=lambda row: _mfe(row, candle_lookup_1h), reverse=True)[:20],
         "early_highest_mae": sorted(by_type["EARLY"], key=lambda row: _mae(row, candle_lookup_1h))[:20],
     }

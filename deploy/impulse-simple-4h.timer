@@ -1,9 +1,6 @@
 [Unit]
-Description=Run Impulse Simple v1 after each 4H close
+Description=Manual-only 4H timer; do not enable alongside impulse-simple-1h.timer
 
 [Timer]
 OnCalendar=*-*-* 00/4:01:30 UTC
 Persistent=true
-
-[Install]
-WantedBy=timers.target
