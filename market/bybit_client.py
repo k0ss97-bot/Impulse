@@ -50,6 +50,7 @@ class BybitClient:
                         quote_coin=str(item.get("quoteCoin", "")),
                         contract_type=str(item.get("contractType", "")),
                         launch_time_ms=_optional_int(item.get("launchTime")),
+                        symbol_type=str(item.get("symbolType", "")),
                     )
                 )
             cursor = result.get("nextPageCursor") or None

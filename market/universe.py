@@ -52,5 +52,9 @@ def eligible_symbols(instruments: list[Instrument], excluded_symbols: tuple[str,
         and instrument.contract_type in {"LinearPerpetual", ""}
         and instrument.symbol.endswith("USDT")
         and instrument.symbol not in excluded
+        # Bybit explicitly classifies tokenized equities/ETFs/indices as
+        # "stock" and metals as "commodity". Empty and "innovation" are the
+        # crypto perpetual classes currently returned by the public API.
+        and instrument.symbol_type.lower() in {"", "innovation"}
         and is_real_crypto_usdt_perpetual_symbol(instrument.symbol)
     )

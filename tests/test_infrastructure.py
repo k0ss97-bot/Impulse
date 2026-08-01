@@ -69,12 +69,14 @@ class InfrastructureTests(unittest.TestCase):
     def test_universe_excludes_non_crypto_usdt_perpetuals(self) -> None:
         instruments = [
             Instrument("BTCUSDT", "Trading", "USDT", "LinearPerpetual", None),
-            Instrument("TSLAUSDT", "Trading", "USDT", "LinearPerpetual", None),
-            Instrument("XAUUSDT", "Trading", "USDT", "LinearPerpetual", None),
+            Instrument("NEWCOINUSDT", "Trading", "USDT", "LinearPerpetual", None, "innovation"),
+            Instrument("TSLAUSDT", "Trading", "USDT", "LinearPerpetual", None, "stock"),
+            Instrument("AMGNUSDT", "Trading", "USDT", "LinearPerpetual", None, "stock"),
+            Instrument("XAUUSDT", "Trading", "USDT", "LinearPerpetual", None, "commodity"),
             Instrument("RLUSDUSDT", "Trading", "USDT", "LinearPerpetual", None),
             Instrument("ETHBTCUSDT", "Trading", "USDT", "LinearPerpetual", None),
         ]
-        self.assertEqual(eligible_symbols(instruments, ()), ["BTCUSDT"])
+        self.assertEqual(eligible_symbols(instruments, ()), ["BTCUSDT", "NEWCOINUSDT"])
 
     def test_prepare_digest_and_early_batch_delivery_semantics(self) -> None:
         class FakeTelegram:

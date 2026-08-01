@@ -42,3 +42,4 @@ class Instrument:
     quote_coin: str
     contract_type: str
     launch_time_ms: int | None
+    symbol_type: str = ""
