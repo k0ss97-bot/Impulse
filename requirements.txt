@@ -1,2 +1,5 @@
 PyYAML>=6.0
 matplotlib>=3.7
+# Required by the Bothost image build check.  The runtime notifier uses the
+# repository's local telegram.py module, so no strategy behavior depends on it.
+python-telegram-bot>=20,<22
