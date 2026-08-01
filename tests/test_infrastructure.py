@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 import orchestrator
@@ -17,6 +18,18 @@ from strategies.models import FeatureSnapshot, SqueezeEpisode
 
 
 class InfrastructureTests(unittest.TestCase):
+    def test_bothost_scheduler_uses_4h_delay_at_boundary(self) -> None:
+        before_boundary = datetime(2026, 1, 1, 3, 10, tzinfo=timezone.utc)
+        ordinary_hour = datetime(2026, 1, 1, 4, 10, tzinfo=timezone.utc)
+        self.assertEqual(
+            orchestrator.next_cycle_at(before_boundary, 60, 90),
+            datetime(2026, 1, 1, 4, 1, 30, tzinfo=timezone.utc),
+        )
+        self.assertEqual(
+            orchestrator.next_cycle_at(ordinary_hour, 60, 90),
+            datetime(2026, 1, 1, 5, 1, tzinfo=timezone.utc),
+        )
+
     def test_four_hour_boundary_is_serial_four_hour_then_one_hour(self) -> None:
         calls = []
 

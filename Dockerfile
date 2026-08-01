@@ -9,4 +9,4 @@ COPY . .
 
 ENV PYTHONUNBUFFERED=1
 
-CMD ["python", "runner.py", "scan", "--timeframe", "1h"]
+CMD ["python", "orchestrator.py", "--loop"]
