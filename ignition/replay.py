@@ -125,6 +125,13 @@ class IgnitionReplay:
             raise ValueError("all candidate windows have insufficient or damaged intraday history")
         fifteen = sorted({item.start_ms: item for item in fifteen}.values(), key=lambda item: item.start_ms)
         five = sorted({item.start_ms: item for item in five}.values(), key=lambda item: item.start_ms)
+        five_buckets: dict[int, list[Candle]] = {}
+        for item in five:
+            five_buckets.setdefault((item.start_ms // FOUR_HOURS_MS) * FOUR_HOURS_MS, []).append(item)
+        prior_four_by_bucket = {
+            bucket: [item for item in four_hour if item.start_ms < bucket][-(self.settings.bollinger.period - 1):]
+            for bucket in five_buckets
+        }
         events: dict[int, dict[str, list[int]]] = {}
         for index, candle in enumerate(four_hour):
             close_time = candle.start_ms + FOUR_HOURS_MS
@@ -168,7 +175,7 @@ class IgnitionReplay:
             for index in frame["15m"]:
                 if episode is None or episode.state == "EXPIRED":
                     continue
-                expansion = self._projected_expansion(episode, four_hour, five, at_ms)
+                expansion = self._projected_expansion(episode, prior_four_by_bucket, five_buckets, at_ms)
                 transition = self.machine.process_closed_15m(episode, fifteen[index], expansion, at_ms)
                 episode = transition.episode
                 with self._repository_lock:
@@ -179,9 +186,13 @@ class IgnitionReplay:
                 if episode is None or episode.state == "EXPIRED":
                     continue
                 bucket_start = (five[index].start_ms // FOUR_HOURS_MS) * FOUR_HOURS_MS
-                projected = project_4h_candle(five[: index + 1], bucket_start)
+                available_bucket = [
+                    item for item in five_buckets[bucket_start]
+                    if item.start_ms + 5 * 60_000 <= at_ms
+                ]
+                projected = project_4h_candle(available_bucket, bucket_start)
                 width = projected_4h_bb_width(
-                    [item for item in four_hour if item.start_ms < bucket_start], projected, self.settings.bollinger
+                    prior_four_by_bucket[bucket_start], projected, self.settings.bollinger
                 )
                 transition = self.machine.process_closed_5m(episode, five[index], width, at_ms)
                 episode = transition.episode
@@ -194,16 +205,20 @@ class IgnitionReplay:
                     )
 
     def _projected_expansion(
-        self, episode: SqueezeEpisode, four_hour: list[Candle], five: list[Candle], at_ms: int
+        self, episode: SqueezeEpisode, prior_four_by_bucket: dict[int, list[Candle]],
+        five_buckets: dict[int, list[Candle]], at_ms: int,
     ) -> float | None:
-        available = [candle for candle in five if candle.start_ms + 5 * 60_000 <= at_ms]
+        bucket_start = ((at_ms - 1) // FOUR_HOURS_MS) * FOUR_HOURS_MS
+        available = [
+            candle for candle in five_buckets.get(bucket_start, [])
+            if candle.start_ms + 5 * 60_000 <= at_ms
+        ]
         if not available:
             return None
-        bucket_start = (available[-1].start_ms // FOUR_HOURS_MS) * FOUR_HOURS_MS
         projected = project_4h_candle(available, bucket_start)
         try:
             width = projected_4h_bb_width(
-                [item for item in four_hour if item.start_ms < bucket_start], projected, self.settings.bollinger
+                prior_four_by_bucket.get(bucket_start, []), projected, self.settings.bollinger
             )
         except ValueError:
             return None
