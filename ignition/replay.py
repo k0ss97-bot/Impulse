@@ -152,6 +152,7 @@ class IgnitionReplay:
             frame = events[at_ms]
             for index in frame["4h"]:
                 point = points[index]
+                before = _episode_fingerprint(episode)
                 if episode is not None and episode.state == "EXPIRED":
                     if point is not None and point.percentile > self.settings.squeeze.reset_percentile_min / 100:
                         reset_after_close += 1
@@ -164,7 +165,7 @@ class IgnitionReplay:
                     points=points[: index + 1], episode=episode, now_ms=at_ms, armed=episode is None,
                 )
                 episode = transition.episode if transition.episode.episode_id else None
-                if episode is not None:
+                if episode is not None and _episode_fingerprint(episode) != before:
                     with self._repository_lock:
                         self.repository.save_episode(episode, at_ms)
                         if point is not None:
@@ -292,3 +293,13 @@ def _commit() -> str:
         return subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     except Exception:
         return "unknown"
+
+
+def _episode_fingerprint(episode: SqueezeEpisode | None) -> tuple | None:
+    if episode is None:
+        return None
+    return (
+        episode.episode_id, episode.state, episode.last_squeeze_time, episode.minimum_bb_width,
+        episode.minimum_percentile, episode.duration_4h_bars, episode.reset_bars,
+        episode.closed_at, episode.close_reason,
+    )
