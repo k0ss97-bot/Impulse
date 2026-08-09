@@ -75,7 +75,7 @@ class IgnitionReplay:
             instruments.extend((adapter, item) for item in available if symbols is None or item.normalized_symbol in symbols)
         errors: list[dict[str, str]] = []
         processed = 0
-        workers=max(1,min(16,int(os.environ.get("IGNITION_REPLAY_WORKERS","16"))))
+        workers=max(1,min(16,int(os.environ.get("IGNITION_REPLAY_WORKERS","8"))))
         with ThreadPoolExecutor(max_workers=workers,thread_name_prefix="ignition-replay") as pool:
             futures={pool.submit(self._run_instrument,adapter,instrument,period_start,end_ms):(adapter,instrument) for adapter,instrument in instruments}
             for index,future in enumerate(as_completed(futures),start=1):
