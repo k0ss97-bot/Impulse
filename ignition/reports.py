@@ -60,7 +60,7 @@ def build_replay_artifacts(
         "api_errors": summary.api_errors,
         "retries": summary.retries,
         "episodes_total": len(episodes),
-        "strong_episodes": sum(row["minimum_percentile"] <= .10 for row in episodes),
+        "strong_episodes": sum(.05 < row["minimum_percentile"] <= .10 for row in episodes),
         "extreme_episodes": sum(row["minimum_percentile"] <= .05 for row in episodes),
         "ignition_up_total": sum(row["signal_type"] == "IGNITION_UP" for row in signals),
         "ignition_down_total": sum(row["signal_type"] == "IGNITION_DOWN" for row in signals),

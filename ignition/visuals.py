@@ -43,7 +43,7 @@ def render_episode_chart(
 
 def build_visual_report(
     episodes: list[dict[str, Any]], signals: list[dict[str, Any]], cache: CachedMarketData,
-    settings: IgnitionSettings, destination: str | Path,
+    settings: IgnitionSettings, destination: str | Path, outcomes: list[dict[str, Any]] | None = None,
 ) -> list[Path]:
     root = Path(destination); rng = random.Random(settings.replay.random_seed)
     signal_by_episode: dict[str, list[dict[str, Any]]] = {}
@@ -59,6 +59,16 @@ def build_visual_report(
     categories.append(("largest_false_breakouts", sorted(
         [e for e in episodes if e["episode_id"] in false_ids], key=lambda e: max((s["breakout_pct"] for s in signal_by_episode.get(e["episode_id"], [])), default=0), reverse=True,
     ), 20))
+    if outcomes:
+        signal_by_id={signal["signal_id"]:signal for signal in signals}
+        ranked=sorted(outcomes,key=lambda row: float(row.get("mfe_72h") or -1e99),reverse=True)
+        largest_ids=[]
+        for outcome in ranked:
+            signal=signal_by_id.get(outcome["signal_id"])
+            if signal and signal["episode_id"] not in largest_ids: largest_ids.append(signal["episode_id"])
+            if len(largest_ids)>=20: break
+        rank={episode_id:index for index,episode_id in enumerate(largest_ids)}
+        categories.append(("largest_moves",sorted([e for e in episodes if e["episode_id"] in rank],key=lambda e:rank[e["episode_id"]]),20))
     created: list[Path] = []; seen: set[tuple[str, str]] = set()
     for label, pool, limit in categories:
         chosen = rng.sample(pool, min(limit, len(pool))) if label.startswith("random") else pool[:limit]

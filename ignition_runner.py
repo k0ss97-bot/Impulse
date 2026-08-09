@@ -43,7 +43,8 @@ def main() -> None:
     report=build_replay_artifacts(settings,repository,cache,summary,output,positive_pumps=args.positive_pumps)
     if not args.no_charts:
         episodes=[dict(row) for row in repository.table_rows("squeeze_episodes")]; signals=[dict(row) for row in repository.table_rows("ignition_signals")]
-        build_visual_report(episodes,signals,cache,settings,output/"charts")
+        outcomes=[dict(row) for row in repository.table_rows("signal_outcomes")]
+        build_visual_report(episodes,signals,cache,settings,output/"charts",outcomes)
     print(json.dumps(report,indent=2,ensure_ascii=False))
 
 
