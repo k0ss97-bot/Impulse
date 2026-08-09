@@ -34,6 +34,7 @@ class IgnitionInfrastructureTests(unittest.TestCase):
             ExchangeInstrument("bybit","BTCUSDT","BTCUSDT",True,"USDT"),
             ExchangeInstrument("bybit","TSLAUSDT","TSLAUSDT",True,"USDT"),
             ExchangeInstrument("bybit","USDCUSDT","USDCUSDT",True,"USDT"),
+            ExchangeInstrument("bybit","ETHBTCUSDT","ETHBTCUSDT",True,"USDT"),
             ExchangeInstrument("bybit","ETHUSDT","ETHUSDT",False,"USDT"),
         ]
         self.assertEqual([x.normalized_symbol for x in crypto_only(rows)],["BTCUSDT"])

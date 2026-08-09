@@ -216,6 +216,7 @@ KNOWN_NON_CRYPTO = {
     "XAU", "XAG", "PAXG", "XAUT", "SPY", "QQQ", "IWM", "TSLA", "NVDA", "AAPL", "AMZN", "META",
     "GOOGL", "MSFT", "COIN", "MSTR", "AMD", "NFLX", "BABA", "JPM", "V", "MA", "KO", "PEP",
     "AMGN", "GILD", "REGN", "UNH", "GE", "LLY", "ORCL", "IBM", "INTC", "WMT", "COST",
+    "ETHBTC", "BTCDOM",
 }
 
 
