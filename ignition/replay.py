@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
+import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -54,6 +57,7 @@ class IgnitionReplay:
         ).hexdigest()
         self.code_commit = _commit()
         self.machine = IgnitionStateMachine(settings, config_hash=self.config_hash, code_commit=self.code_commit)
+        self._repository_lock = threading.RLock()
 
     def run(
         self, *, days: int | None = None, end_ms: int | None = None,
@@ -71,13 +75,16 @@ class IgnitionReplay:
             instruments.extend((adapter, item) for item in available if symbols is None or item.normalized_symbol in symbols)
         errors: list[dict[str, str]] = []
         processed = 0
-        for index, (adapter, instrument) in enumerate(instruments, start=1):
-            print(f"[IGNITION REPLAY] {index}/{len(instruments)} {adapter.name}:{instrument.exchange_symbol}", flush=True)
-            try:
-                self._run_instrument(adapter, instrument, period_start, end_ms)
-                processed += 1
-            except Exception as error:
-                errors.append({"exchange": adapter.name, "symbol": instrument.exchange_symbol, "error": str(error)})
+        workers=max(1,min(16,int(os.environ.get("IGNITION_REPLAY_WORKERS","8"))))
+        with ThreadPoolExecutor(max_workers=workers,thread_name_prefix="ignition-replay") as pool:
+            futures={pool.submit(self._run_instrument,adapter,instrument,period_start,end_ms):(adapter,instrument) for adapter,instrument in instruments}
+            for index,future in enumerate(as_completed(futures),start=1):
+                adapter,instrument=futures[future]
+                try:
+                    future.result(); processed+=1; status="ok"
+                except Exception as error:
+                    errors.append({"exchange":adapter.name,"symbol":instrument.exchange_symbol,"error":str(error)}); status=f"error={error}"
+                print(f"[IGNITION REPLAY] {index}/{len(instruments)} {adapter.name}:{instrument.exchange_symbol} {status}",flush=True)
         completed = int(time.time() * 1000)
         universe_hash = hashlib.sha256("\n".join(sorted(
             f"{adapter.name}:{instrument.normalized_symbol}" for adapter, instrument in instruments
@@ -151,21 +158,23 @@ class IgnitionReplay:
                 )
                 episode = transition.episode if transition.episode.episode_id else None
                 if episode is not None:
-                    self.repository.save_episode(episode, at_ms)
-                    if point is not None:
-                        self.repository.record_snapshot(
-                            episode, at_ms, "4h", bb_width=point.width, bb_percentile=point.percentile,
-                            price=four_hour[index].close,
-                        )
+                    with self._repository_lock:
+                        self.repository.save_episode(episode, at_ms)
+                        if point is not None:
+                            self.repository.record_snapshot(
+                                episode, at_ms, "4h", bb_width=point.width, bb_percentile=point.percentile,
+                                price=four_hour[index].close,
+                            )
             for index in frame["15m"]:
                 if episode is None or episode.state == "EXPIRED":
                     continue
                 expansion = self._projected_expansion(episode, four_hour, five, at_ms)
                 transition = self.machine.process_closed_15m(episode, fifteen[index], expansion, at_ms)
                 episode = transition.episode
-                self._persist(transition.signals, episode, at_ms)
-                self.repository.save_episode(episode, at_ms)
-                self.repository.record_snapshot(episode, at_ms, "15m", expansion_ratio=expansion, price=fifteen[index].close)
+                with self._repository_lock:
+                    self._persist(transition.signals, episode, at_ms)
+                    self.repository.save_episode(episode, at_ms)
+                    self.repository.record_snapshot(episode, at_ms, "15m", expansion_ratio=expansion, price=fifteen[index].close)
             for index in frame["5m"]:
                 if episode is None or episode.state == "EXPIRED":
                     continue
@@ -177,11 +186,12 @@ class IgnitionReplay:
                 transition = self.machine.process_closed_5m(episode, five[index], width, at_ms)
                 episode = transition.episode
                 expansion = width / episode.minimum_bb_width if episode.minimum_bb_width else None
-                self._persist(transition.signals, episode, at_ms)
-                self.repository.save_episode(episode, at_ms)
-                self.repository.record_snapshot(
-                    episode, at_ms, "5m", projected_width=width, expansion_ratio=expansion, price=five[index].close,
-                )
+                with self._repository_lock:
+                    self._persist(transition.signals, episode, at_ms)
+                    self.repository.save_episode(episode, at_ms)
+                    self.repository.record_snapshot(
+                        episode, at_ms, "5m", projected_width=width, expansion_ratio=expansion, price=five[index].close,
+                    )
 
     def _projected_expansion(
         self, episode: SqueezeEpisode, four_hour: list[Candle], five: list[Candle], at_ms: int

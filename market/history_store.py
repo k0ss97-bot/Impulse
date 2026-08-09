@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from pathlib import Path
 
 from market.models import Candle
@@ -12,6 +13,7 @@ class CandleStore:
 
     def __init__(self, path: str | Path = "data/impulse_simple.db") -> None:
         self.path = Path(path)
+        self._write_lock = threading.RLock()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
             conn.execute("PRAGMA journal_mode=WAL")
@@ -42,8 +44,9 @@ class CandleStore:
     def put_many(self, source: str, symbol: str, interval: str, candles: list[Candle]) -> None:
         if not candles:
             return
-        with self._connect() as conn:
-            conn.executemany(
+        with self._write_lock:
+            with self._connect() as conn:
+                conn.executemany(
                 """
                 INSERT INTO ohlcv_cache (
                     source, symbol, interval, start_ms, open, high, low, close, volume, turnover
@@ -52,12 +55,12 @@ class CandleStore:
                     open=excluded.open, high=excluded.high, low=excluded.low,
                     close=excluded.close, volume=excluded.volume, turnover=excluded.turnover
                 """,
-                [
-                    (source, symbol, interval, candle.start_ms, candle.open, candle.high, candle.low,
-                     candle.close, candle.volume, candle.turnover)
-                    for candle in candles
-                ],
-            )
+                    [
+                        (source, symbol, interval, candle.start_ms, candle.open, candle.high, candle.low,
+                         candle.close, candle.volume, candle.turnover)
+                        for candle in candles
+                    ],
+                )
 
     def get(self, source: str, symbol: str, interval: str, start_ms: int, end_ms: int) -> list[Candle]:
         with self._connect() as conn:
