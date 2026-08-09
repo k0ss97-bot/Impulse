@@ -71,7 +71,7 @@ class IgnitionReplay:
         instruments: list[tuple[ExchangeAdapter, ExchangeInstrument]] = []
         for exchange in enabled:
             adapter = self.adapters[exchange]
-            available = crypto_only(adapter.instruments())
+            available = crypto_only(self.market_data.instruments(adapter))
             instruments.extend((adapter, item) for item in available if symbols is None or item.normalized_symbol in symbols)
         errors: list[dict[str, str]] = []
         processed = 0
@@ -175,16 +175,19 @@ class IgnitionReplay:
             for index in frame["15m"]:
                 if episode is None or episode.state == "EXPIRED":
                     continue
+                state_before = episode.state
                 expansion = self._projected_expansion(episode, prior_four_by_bucket, five_buckets, at_ms)
                 transition = self.machine.process_closed_15m(episode, fifteen[index], expansion, at_ms)
                 episode = transition.episode
-                with self._repository_lock:
-                    self._persist(transition.signals, episode, at_ms)
-                    self.repository.save_episode(episode, at_ms)
-                    self.repository.record_snapshot(episode, at_ms, "15m", expansion_ratio=expansion, price=fifteen[index].close)
+                if transition.signals or episode.state != state_before:
+                    with self._repository_lock:
+                        self._persist(transition.signals, episode, at_ms)
+                        self.repository.save_episode(episode, at_ms)
+                        self.repository.record_snapshot(episode, at_ms, "15m", expansion_ratio=expansion, price=fifteen[index].close)
             for index in frame["5m"]:
                 if episode is None or episode.state == "EXPIRED":
                     continue
+                state_before = episode.state
                 bucket_start = (five[index].start_ms // FOUR_HOURS_MS) * FOUR_HOURS_MS
                 available_bucket = [
                     item for item in five_buckets[bucket_start]
@@ -197,12 +200,16 @@ class IgnitionReplay:
                 transition = self.machine.process_closed_5m(episode, five[index], width, at_ms)
                 episode = transition.episode
                 expansion = width / episode.minimum_bb_width if episode.minimum_bb_width else None
-                with self._repository_lock:
-                    self._persist(transition.signals, episode, at_ms)
-                    self.repository.save_episode(episode, at_ms)
-                    self.repository.record_snapshot(
-                        episode, at_ms, "5m", projected_width=width, expansion_ratio=expansion, price=five[index].close,
-                    )
+                if transition.signals or episode.state != state_before:
+                    with self._repository_lock:
+                        self._persist(transition.signals, episode, at_ms)
+                        self.repository.save_episode(episode, at_ms)
+                        self.repository.record_snapshot(
+                            episode, at_ms, "5m", projected_width=width, expansion_ratio=expansion, price=five[index].close,
+                        )
+        if episode is not None:
+            with self._repository_lock:
+                self.repository.save_episode(episode, end_ms)
 
     def _projected_expansion(
         self, episode: SqueezeEpisode, prior_four_by_bucket: dict[int, list[Candle]],

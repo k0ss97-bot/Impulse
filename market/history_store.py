@@ -36,6 +36,14 @@ class CandleStore:
                 )
                 """
             )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS instrument_cache (
+                    exchange TEXT NOT NULL, exchange_symbol TEXT NOT NULL, normalized_symbol TEXT NOT NULL,
+                    active INTEGER NOT NULL, quote TEXT NOT NULL, asset_type TEXT NOT NULL,
+                    launch_time_ms INTEGER, updated_at INTEGER NOT NULL,
+                    PRIMARY KEY(exchange, exchange_symbol)
+                )"""
+            )
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:

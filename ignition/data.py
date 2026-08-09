@@ -51,6 +51,25 @@ class CachedMarketData:
         values = self.store.get(adapter.source, instrument.normalized_symbol, interval, aligned_start, last_start)
         return closed_candles(values, interval, now_ms)
 
+    def instruments(self, adapter: ExchangeAdapter) -> list[ExchangeInstrument]:
+        if self.allow_api:
+            values=adapter.instruments()
+            with self.store._write_lock:
+                with self.store._connect() as connection:
+                    connection.executemany(
+                        """INSERT INTO instrument_cache(exchange,exchange_symbol,normalized_symbol,active,quote,asset_type,launch_time_ms,updated_at)
+                           VALUES(?,?,?,?,?,?,?,CAST(strftime('%s','now') AS INTEGER)*1000)
+                           ON CONFLICT(exchange,exchange_symbol) DO UPDATE SET normalized_symbol=excluded.normalized_symbol,
+                           active=excluded.active,quote=excluded.quote,asset_type=excluded.asset_type,
+                           launch_time_ms=excluded.launch_time_ms,updated_at=excluded.updated_at""",
+                        [(v.exchange,v.exchange_symbol,v.normalized_symbol,int(v.active),v.quote,v.asset_type,v.launch_time_ms) for v in values],
+                    )
+            return values
+        with self.store._connect() as connection:
+            rows=connection.execute("SELECT * FROM instrument_cache WHERE exchange=? ORDER BY exchange_symbol",(adapter.name,)).fetchall()
+        if not rows: raise RuntimeError(f"no cached instrument metadata for {adapter.name}")
+        return [ExchangeInstrument(row["exchange"],row["exchange_symbol"],row["normalized_symbol"],bool(row["active"]),row["quote"],row["asset_type"],row["launch_time_ms"]) for row in rows]
+
     def cached_instruments(self, exchange: str) -> list[str]:
         source = f"{exchange}-last-price"
         with self.store._connect() as connection:
@@ -75,4 +94,3 @@ def contiguous_ranges(times: list[int], span: int) -> list[tuple[int, int]]:
         previous = value
     ranges.append((start, previous))
     return ranges
-

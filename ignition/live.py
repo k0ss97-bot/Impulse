@@ -37,7 +37,7 @@ class IgnitionLiveRunner:
         if self._universe and now_ms-self._universe_at < self.settings.schedule.universe_refresh_minutes*60_000: return
         fresh={}
         for name in self.settings.exchanges.enabled:
-            for item in crypto_only(self.adapters[name].instruments()): fresh[(name, item.normalized_symbol)] = item
+            for item in crypto_only(self.market.instruments(self.adapters[name])): fresh[(name, item.normalized_symbol)] = item
         self._universe=fresh; self._universe_at=now_ms
 
     def scan(self, frames: tuple[str, ...], now_ms: int | None=None) -> dict[str, int | float]:
