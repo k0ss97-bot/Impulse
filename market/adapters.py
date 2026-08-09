@@ -50,7 +50,7 @@ class _PublicHttp:
     _lock = threading.Lock()
     _last_request = 0.0
 
-    def __init__(self, base_url: str, *, timeout: int = 20, max_retries: int = 4, min_interval: float = 0.12) -> None:
+    def __init__(self, base_url: str, *, timeout: int = 20, max_retries: int = 4, min_interval: float = 0.05) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.max_retries = max_retries
