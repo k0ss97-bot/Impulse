@@ -1,0 +1,65 @@
+strategy:
+  name: bb-squeeze-ignition-v1
+  signal_only: true
+  auto_trading_enabled: false
+
+exchanges:
+  enabled: [bingx, bybit]
+
+universe:
+  crypto_only: true
+  min_closed_4h_bars: 60
+  min_closed_15m_bars: 200
+  min_closed_5m_bars: 500
+
+bollinger:
+  period: 20
+  std_multiplier: 2.0
+  source: close
+  middle_ma: SMA
+  ddof: 0
+  percentile_lookback_4h_bars: 180
+
+squeeze:
+  detection_percentile_max: 20
+  strong_percentile_max: 10
+  extreme_percentile_max: 5
+  required_bars: 3
+  window_bars: 4
+  reset_percentile_min: 40
+  reset_required_bars: 2
+  expiry_hours: 72
+  episode_close_after_confirmed_hours: 24
+
+release:
+  started_expansion_ratio: 1.05
+  ignition_expansion_ratio: 1.10
+  confirmation_expansion_ratio: 1.15
+
+breakout:
+  scan_timeframe: 5m
+  confirmation_timeframe: 15m
+  buffer_pct: 0.30
+  max_signals_per_direction_per_episode: 1
+
+schedule:
+  scan_4h_delay_seconds: 90
+  scan_15m_delay_seconds: 30
+  scan_5m_delay_seconds: 20
+  universe_refresh_minutes: 60
+
+notifications:
+  send_extreme_watch: true
+  strong_watch_digest_hours: 4
+  send_ignition: true
+  send_confirmation: true
+  send_false_breakout: true
+  attach_chart: true
+  live_enabled: false
+
+replay:
+  days: 90
+  use_live_state_machine: true
+  automatic_optimization: false
+  random_seed: 42
+

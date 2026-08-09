@@ -34,13 +34,12 @@ class TelegramClient:
     def get_me(self) -> dict:
         return self._post_json("getMe", {})
 
-    def send(self, text: str, chart_path: str | None = None) -> None:
+    def send(self, text: str, chart_path: str | None = None) -> dict | None:
         if not self.enabled:
-            return
+            return None
         if chart_path and Path(chart_path).is_file():
-            self._post_multipart("sendPhoto", text, Path(chart_path))
-        else:
-            self._post_json("sendMessage", self._message_payload(text))
+            return self._post_multipart("sendPhoto", text, Path(chart_path))
+        return self._post_json("sendMessage", self._message_payload(text))
 
     def send_test_message(self) -> None:
         self.send("🧪 Impulse Simple: проверка Telegram-доставки.")

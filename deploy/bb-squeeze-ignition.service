@@ -1,0 +1,17 @@
+[Unit]
+Description=BB Squeeze Ignition v1 single-writer orchestrator
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/bb-squeeze-ignition-v1
+EnvironmentFile=/etc/bb-squeeze-ignition-v1.env
+ExecStart=/usr/bin/flock -n /run/lock/bb-squeeze-ignition-v1.lock /opt/bb-squeeze-ignition-v1/.venv/bin/python ignition_runner.py orchestrator
+Restart=always
+RestartSec=10
+User=impulse
+Group=impulse
+
+[Install]
+WantedBy=multi-user.target

@@ -4,9 +4,13 @@ from market.models import Candle
 
 
 def timeframe_ms(interval: str) -> int:
+    if interval in {"5", "5m"}:
+        return 5 * 60 * 1000
+    if interval in {"15", "15m"}:
+        return 15 * 60 * 1000
     if interval == "60":
         return 60 * 60 * 1000
-    if interval == "240":
+    if interval in {"240", "4h"}:
         return 4 * 60 * 60 * 1000
     raise ValueError(f"unsupported interval: {interval}")
 

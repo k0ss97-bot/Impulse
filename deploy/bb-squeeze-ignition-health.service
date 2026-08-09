@@ -1,0 +1,10 @@
+[Unit]
+Description=BB Squeeze Ignition v1 health check
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/bb-squeeze-ignition-v1
+EnvironmentFile=/etc/bb-squeeze-ignition-v1.env
+ExecStart=/opt/bb-squeeze-ignition-v1/.venv/bin/python ignition_runner.py health
+User=impulse
+Group=impulse
